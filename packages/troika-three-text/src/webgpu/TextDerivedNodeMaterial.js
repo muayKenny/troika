@@ -1,7 +1,7 @@
 import { Color, Vector2, Vector4, Matrix3, Texture } from 'three'
 import { texture, uniform, vec3, vec4, Fn, If, select, max, mix, smoothstep, materialColor,
   length, fwidth, mul, clamp, div, add, sub, attribute, positionLocal, vec2,
-  mod, pow, Discard, normalLocal, sin, cos
+  mod, pow, Discard, normalLocal, sin, cos, floor, float, varying
 } from "three/tsl";
 
 
@@ -52,6 +52,20 @@ const troikaSDFPosition = Fn(( { context }) =>
   const uv = div(sub(position.xy, uTroikaTotalBounds.xy), sub(uTroikaTotalBounds.zw, uTroikaTotalBounds.xy));
   context.getUV = () => uv;
 
+  const txCols = uTroikaSDFTextureSize.x.div(uTroikaSDFGlyphSize);
+  const txUvPerSquare = uTroikaSDFGlyphSize.div(uTroikaSDFTextureSize);
+  
+  const glyphIdxFloat = float(aTroikaGlyphIndex);
+  const squareIdx = floor(glyphIdxFloat.add(0.5).div(4.0));
+
+  const txStartUV = txUvPerSquare.mul(vec2(
+    floor(mod(squareIdx.add(0.5), txCols)),
+    floor(squareIdx.add(0.5).div(txCols))
+  ));
+
+  vTroikaTextureUVBounds.assign(vec4(txStartUV, txStartUV.add(txUvPerSquare)));
+  vTroikaTextureChannel.assign(floor(mod(glyphIdxFloat.add(0.5), 4.0)));
+
   let normal = normalLocal.toVar("_normal");
 
   const rad = uTroikaCurveRadius;
@@ -74,19 +88,8 @@ const troikaSDFPosition = Fn(( { context }) =>
 const vTroikaGlyphUV = clippedXY.xy.toVarying("vTroikaGlyphUV");
 const vTroikaGlyphDimensions = vec2(bounds.z.sub(bounds.x), bounds.w.sub(bounds.y)).toVarying("vTroikaGlyphDimensions");
 
-/* NOTE: it seems important to calculate the glyph's bounding texture UVs here in the
-  vertex shader, rather than in the fragment shader, as the latter gives strange artifacts
-  on some glyphs (those in the leftmost texture column) on some systems. The exact reason
-  isn't understood but doing this here, then mix()-ing in the fragment shader, seems to work. */
-const txCols = uTroikaSDFTextureSize.x.div(uTroikaSDFGlyphSize).toVar("txCols");
-const txUvPerSquare = uTroikaSDFGlyphSize.div(uTroikaSDFTextureSize).toVar("txUvPerSquare");
-const txStartUV = txUvPerSquare.mul(vec2(
-  mod(aTroikaGlyphIndex.div(4.0), txCols),
-  aTroikaGlyphIndex.div(4.0).div(txCols)
-)).toVar("txStartUV");
-const vTroikaTextureUVBounds = vec4(txStartUV, vec2(txStartUV).add(txUvPerSquare)).toVarying("vTroikaTextureUVBounds");
-const vTroikaTextureChannel = mod(aTroikaGlyphIndex, 4.0).toVarying("vTroikaTextureChannel");
-
+const vTroikaTextureUVBounds = varying(vec4(), "vTroikaTextureUVBounds");
+const vTroikaTextureChannel = varying(float(), "vTroikaTextureChannel");
 
 const troikaSdfValueToSignedDistance = (alpha) => {
   // Inverse of exponential encoding in webgl-sdf-generator
@@ -122,15 +125,18 @@ const troikaGlyphUvToSdfValue = (glyphUV) => {
   const rgba = uTroikaSDFTexture.context( { getUV: () => textureUV } ).toVar();
   const ch = vTroikaTextureChannel;
   return select(
-    ch.equal(0.0),
+    ch.lessThan(0.5),
     rgba.r,
-    select(ch.equal(1.0), 
-      rgba.g, 
-      select(ch.equal(2.0),
+    select(
+      ch.lessThan(1.5),
+      rgba.g,
+      select(
+        ch.lessThan(2.5),
         rgba.b,
         rgba.a
       )
-    ));
+    )
+  );
 }
 
 const troikaGlyphUvToDistance = (uv) => {
